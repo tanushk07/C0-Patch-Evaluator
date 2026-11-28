@@ -322,7 +322,7 @@ ErrorStats Evaluator::MeasureError(const Mesh &Mesh,const ErrorMetric &Error , i
     
     return stats;
 }
-void Evaluator::RunSimplificationExperiment()
+void Evaluator::RunSimplificationExperiment(std::vector<SweepRow>* rows)
 {
     // The drop columns are the real result. Flat triangles converge at order h^2
     // (error falls ~4x per refinement), Nagata patches at order h^4 (~16x). The
@@ -341,6 +341,7 @@ void Evaluator::RunSimplificationExperiment()
         };
         ErrorStats p = MeasureError(mesh, sphereError, 20);
         PrintSweepRow(res, mesh.triangles.size(), p.maxFlat, p.maxNagata, prevF, prevN);
+        if (rows) rows->push_back({"sphere", res, mesh.triangles.size(), p.maxFlat, p.maxNagata});
         prevF = p.maxFlat;
         prevN = p.maxNagata;
     }
@@ -361,6 +362,7 @@ void Evaluator::RunSimplificationExperiment()
         MakeTorusMesh(Rc, Rt, res, res, mesh);
         ErrorStats p = MeasureError(mesh, torusError, 20);
         PrintSweepRow(res, mesh.triangles.size(), p.maxFlat, p.maxNagata, prevF, prevN);
+        if (rows) rows->push_back({"torus", res, mesh.triangles.size(), p.maxFlat, p.maxNagata});
         prevF = p.maxFlat;
         prevN = p.maxNagata;
     }

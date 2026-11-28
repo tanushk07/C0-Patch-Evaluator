@@ -16,7 +16,17 @@ struct coefficients
     Vector3 c00,c11,c10,c01,c20,c02;
     CurvatureStatus status[3]= {CurvatureStatus::Ok, CurvatureStatus::Ok, CurvatureStatus::Ok};
 };
-    
+
+// One row of the convergence sweep, kept for machine-readable output (--out).
+struct SweepRow
+{
+    const char* surface;
+    int resolution;
+    size_t triangles;
+    double maxFlat;
+    double maxNagata;
+};
+
 class Evaluator
 {
     public:
@@ -26,7 +36,7 @@ class Evaluator
     static Vector3 EvalNormal(const coefficients& c, float eta, float zeta);
     static Vector3 EvalFlat(const std::vector<Vector3>& verts, float eta, float zeta);
     static ErrorStats MeasureError(const Mesh& Mesh, const ErrorMetric &Error, int N);
-    static void RunSimplificationExperiment();
+    static void RunSimplificationExperiment(std::vector<SweepRow>* rows = nullptr);
     static bool IsDegenerate(const Mesh& mesh, const struct Tri& t);
     static void WriteFlatErrorObj(const Mesh& Mesh, const char* filename, int N,const ErrorMetric& error, float maxError);
     static void WriteNagataErrorObj( const Mesh& Mesh, const char * filename, int N, const ErrorMetric& error, float maxError);
