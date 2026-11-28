@@ -10,17 +10,21 @@
 #include <limits>
 #include <string>
 #include <utility>
+#include <cmath>
 
 using namespace std;
 
 namespace {
     // Machine-readable results for --out. Doubles use max_digits10 so they round-trip exactly.
-    bool WriteResultsJson(const string& path, const vector<pair<string, bool>>& tests, const vector<SweepRow>& rows)
+    bool WriteResultsJson(const string& path, const vector<pair<string, bool>>& tests, const vector<SweepRow>& rows,
+                          const SweepOptions& options)
     {
         ofstream f(path);
         if (!f) return false;
         f << setprecision(numeric_limits<double>::max_digits10);
-        f << "{\n  \"tests\": [\n";
+        f << "{\n  \"samples\": " << options.samples << ",\n  \"jitter\": " << options.jitter
+          << ",\n  \"seed\": " << options.seed << ",\n  \"refine\": " << (options.refine ? "true" : "false") << ",\n";
+        f << "  \"tests\": [\n";
         for (size_t i = 0; i < tests.size(); i++)
             f << "    {\"name\": \"" << tests[i].first << "\", \"passed\": " << (tests[i].second ? "true" : "false") << "}"
               << (i + 1 < tests.size() ? "," : "") << "\n";
@@ -29,10 +33,18 @@ namespace {
         {
             const SweepRow& r = rows[i];
             for (int m = 0; m < 2; m++)
+            {
                 f << "    {\"surface\": \"" << r.surface << "\", \"resolution\": " << r.resolution
                   << ", \"triangles\": " << r.triangles << ", \"method\": \"" << (m == 0 ? "flat" : "nagata")
-                  << "\", \"max_error\": " << (m == 0 ? r.maxFlat : r.maxNagata) << "}"
-                  << (i + 1 < rows.size() || m == 0 ? "," : "") << "\n";
+                  << "\", \"max_error\": " << (m == 0 ? r.maxFlat : r.maxNagata);
+                if (r.refined)
+                {
+                    const RefinedMax& x = (m == 0 ? r.refFlat : r.refNagata);
+                    f << ", \"max_error_refined\": " << x.value << ", \"argmax_triangle\": " << x.triangle
+                      << ", \"argmax_eta\": " << static_cast<double>(x.eta) << ", \"argmax_zeta\": " << static_cast<double>(x.zeta);
+                }
+                f << "}" << (i + 1 < rows.size() || m == 0 ? "," : "") << "\n";
+            }
         }
         f << "  ]\n}\n";
         return static_cast<bool>(f);
@@ -42,12 +54,44 @@ namespace {
 int main(int argc, char** argv)
 {
     // Optional: --out <dir> writes results.json and the OBJ files into <dir>.
+    // --samples, --jitter, --seed and --refine change the convergence sweep only (see SweepOptions).
     string outDir;
+    SweepOptions sweep;
+    auto usage = [&]() {
+        cerr << "Usage: " << argv[0] << " [--out <dir>] [--samples N>=1] [--jitter S>=0] [--seed K] [--refine]\n";
+        return 2;
+    };
     for (int i = 1; i < argc; i++)
     {
         string a = argv[i];
-        if (a == "--out" && i + 1 < argc) outDir = argv[++i];
-        else { cerr << "Usage: " << argv[0] << " [--out <dir>]\n"; return 2; }
+        bool hasValue = i + 1 < argc;
+        try
+        {
+            size_t used = 0;
+            if (a == "--out" && hasValue) outDir = argv[++i];
+            else if (a == "--samples" && hasValue)
+            {
+                string v = argv[++i];
+                sweep.samples = stoi(v, &used);
+                if (used != v.size() || sweep.samples < 1) return usage();
+            }
+            else if (a == "--jitter" && hasValue)
+            {
+                string v = argv[++i];
+                sweep.jitter = stod(v, &used);
+                if (used != v.size() || !std::isfinite(sweep.jitter) || sweep.jitter < 0.0) return usage();
+            }
+            else if (a == "--seed" && hasValue)
+            {
+                string v = argv[++i];
+                unsigned long k = stoul(v, &used);
+                if (used != v.size() || v[0] == '-' || k > numeric_limits<unsigned>::max()) return usage();
+                sweep.seed = static_cast<unsigned>(k);
+            }
+            else if (a == "--refine") sweep.refine = true;
+            else return usage();
+        }
+        catch (const std::exception&) { return usage(); }
     }
     if (!outDir.empty()) filesystem::create_directories(outDir);
     auto outPath = [&](const string& name) { return outDir.empty() ? name : (filesystem::path(outDir) / name).string(); };
@@ -86,8 +130,20 @@ int main(int argc, char** argv)
     cout << "\nResults: " << passed << "/" << total << " tests passed\n";
 
     // Prints, for sphere and torus, how flat-triangle error and Nagata-patch error shrink as the control mesh is refined.
+    if (argc > 1)
+        cout << "\nSweep settings: samples " << sweep.samples << ", jitter " << sweep.jitter << ", seed " << sweep.seed
+             << (sweep.jitter > 0.0 ? "" : " (unused, jitter 0)") << ", refine " << (sweep.refine ? "on" : "off") << "\n";
     vector<SweepRow> sweepRows;
-    Evaluator::RunSimplificationExperiment(&sweepRows);
+    if (!Evaluator::RunSimplificationExperiment(&sweepRows, sweep)) return 3;
+
+    if (sweep.refine)
+    {
+        cout << "\nRefined maxima (zoom search started from the samples-" << sweep.samples << " grid):\n";
+        for (const SweepRow& r : sweepRows)
+            cout << "  " << r.surface << " " << r.resolution << ": flat " << scientific << setprecision(6)
+                 << r.maxFlat << " -> " << r.refFlat.value << ", nagata " << r.maxNagata << " -> " << r.refNagata.value
+                 << defaultfloat << "\n";
+    }
 
     // OBJ with per-vertex error color.
     // Flat and Nagata share ONE error scale so the colors are directly comparable: green = on the surface, red = far off.
@@ -117,7 +173,7 @@ int main(int argc, char** argv)
     if (!outDir.empty())
     {
         string jsonPath = outPath("results.json");
-        if (!WriteResultsJson(jsonPath, testResults, sweepRows)) { cerr << "Failed to write " << jsonPath << "\n"; return 1; }
+        if (!WriteResultsJson(jsonPath, testResults, sweepRows, sweep)) { cerr << "Failed to write " << jsonPath << "\n"; return 1; }
         cout << "Wrote " << jsonPath << "\n";
     }
 

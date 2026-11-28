@@ -3,14 +3,19 @@
 #include "Vector3.h"
 #include "Mesh.h"
 #include "Evaluator.h"
+#include <random>
 using namespace std;
 
 class MakeSphereMesh
 {
 public:
     
-    MakeSphereMesh(float radius, int rings, int sectors,Mesh &sphereMesh)
+    // jitter > 0 perturbs each ring vertex's angles by up to jitter * spacing (poles stay fixed).
+    // jitter == 0 runs exactly the unperturbed code.
+    MakeSphereMesh(float radius, int rings, int sectors,Mesh &sphereMesh, double jitter = 0.0, unsigned seed = 1)
     {
+        std::mt19937 gen(seed);
+        auto uniform = [&gen]() { return gen() / 4294967296.0; };
         if (rings < 2 || sectors < 3) return;
         
         auto idx = [sectors](int r, int j) {
@@ -28,6 +33,14 @@ public:
             for (int j = 0; j < sectors; ++j)
             {
                 float phi = 2.0f * pi * j / sectors;
+                if (jitter > 0.0)
+                {
+                    double u1 = uniform(), u2 = uniform();
+                    double thetaJ = pi * static_cast<float>(r) / rings + (2.0 * u1 - 1.0) * jitter * (pi / rings);
+                    st = std::sin(thetaJ);
+                    ct = std::cos(thetaJ);
+                    phi = 2.0f * pi * j / sectors + (2.0 * u2 - 1.0) * jitter * (2.0 * pi / sectors);
+                }
                 float x = radius * st * std::cos(phi);
                 float y = radius * st * std::sin(phi);
                 float z = radius * ct;

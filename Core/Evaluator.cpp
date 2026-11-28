@@ -11,6 +11,7 @@
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include "Tests.h"
 
 using namespace std;
 
@@ -322,7 +323,83 @@ ErrorStats Evaluator::MeasureError(const Mesh &Mesh,const ErrorMetric &Error , i
     
     return stats;
 }
-void Evaluator::RunSimplificationExperiment(std::vector<SweepRow>* rows)
+namespace {
+    // Zoom search for one triangle and one method. Starts at the triangle's best grid sample at
+    // density N (same points and order as MeasureError, first on ties), then evaluates a 17 x 17
+    // window around the best point so far, shrinking the window 4x per pass until w < 1e-6.
+    // Offsets are computed in double and passed to the evaluators as float, as MeasureError does.
+    template <class ErrAt>
+    void ZoomTriangle(const ErrAt& errAt, int N, long long tri, RefinedMax& best)
+    {
+        double bestVal = -1;
+        float bestEta = 0, bestZeta = 0;
+        for (int j = 0; j <= N; j++)
+        {
+            float zeta = static_cast<float>(j) / N;
+            for (int i = 0; i <= j; i++)
+            {
+                float eta = static_cast<float>(i) / N;
+                double e = errAt(eta, zeta);
+                if (e > bestVal) { bestVal = e; bestEta = eta; bestZeta = zeta; }
+            }
+        }
+
+        double cEta = bestEta, cZeta = bestZeta;
+        for (double w = 2.0 / N; w >= 1e-6; w /= 4)
+        {
+            double nEta = cEta, nZeta = cZeta;
+            for (int a = -8; a <= 8; a++)
+                for (int b = -8; b <= 8; b++)
+                {
+                    double eta = cEta + a * w / 8, zeta = cZeta + b * w / 8;
+                    if (!(0.0 <= eta && eta <= zeta && zeta <= 1.0)) continue;
+                    float fEta = static_cast<float>(eta), fZeta = static_cast<float>(zeta);
+                    double e = errAt(fEta, fZeta);
+                    if (e > bestVal) { bestVal = e; bestEta = fEta; bestZeta = fZeta; nEta = eta; nZeta = zeta; }
+                }
+            cEta = nEta; cZeta = nZeta;
+        }
+
+        if (bestVal > best.value) { best.value = bestVal; best.triangle = tri; best.eta = bestEta; best.zeta = bestZeta; }
+    }
+
+    // Runs Test6 on a jittered sweep mesh. Its report is printed only when the mesh fails.
+    bool ValidateJittered(const char* surface, int res, const Mesh& mesh, int expectedChi, const SweepOptions& options)
+    {
+        string name = string(surface) + " " + to_string(res) + "x" + to_string(res);
+        ostringstream captured;
+        streambuf* old = cout.rdbuf(captured.rdbuf());
+        bool ok = Tests::Test6_Topology(name.c_str(), mesh, expectedChi);
+        cout.rdbuf(old);
+        if (!ok)
+        {
+            cout << captured.str();
+            cerr << "Mesh validation failed: " << name << " (jitter " << options.jitter << ", seed " << options.seed << ")\n";
+        }
+        return ok;
+    }
+}
+
+void Evaluator::RefineMax(const Mesh& mesh, const ErrorMetric& Error, int N, RefinedMax& flat, RefinedMax& nagata)
+{
+    flat = RefinedMax();
+    nagata = RefinedMax();
+    for (size_t t = 0; t < mesh.triangles.size(); ++t)
+    {
+        const Tri& T = mesh.triangles[t];
+        if (IsDegenerate(mesh, T)) continue;
+        vector<Vector3> verts = {mesh.vertices[T.a], mesh.vertices[T.b], mesh.vertices[T.c]};
+        vector<Vector3> norms = {mesh.normals[T.a], mesh.normals[T.b], mesh.normals[T.c]};
+        coefficients c = MakeCoefficients(verts, norms);
+
+        auto flatErr   = [&](float eta, float zeta) { double e = Error(EvalFlat(verts, eta, zeta)); return abs(e); };
+        auto nagataErr = [&](float eta, float zeta) { double e = Error(EvalPatch(c, eta, zeta)); return abs(e); };
+        ZoomTriangle(flatErr,   N, static_cast<long long>(t), flat);
+        ZoomTriangle(nagataErr, N, static_cast<long long>(t), nagata);
+    }
+}
+
+bool Evaluator::RunSimplificationExperiment(std::vector<SweepRow>* rows, const SweepOptions& options)
 {
     // The drop columns are the real result. Flat triangles converge at order h^2
     // (error falls ~4x per refinement), Nagata patches at order h^4 (~16x). The
@@ -335,13 +412,19 @@ void Evaluator::RunSimplificationExperiment(std::vector<SweepRow>* rows)
     for (int res : {4, 8, 16, 32, 64})
     {
         Mesh mesh;
-        MakeSphereMesh(radius, res, res, mesh);
+        MakeSphereMesh(radius, res, res, mesh, options.jitter, options.seed);
+        if (options.jitter > 0.0 && !ValidateJittered("sphere", res, mesh, 2, options)) return false;
         ErrorMetric sphereError = [radius](Vector3 p) {
             return std::abs(p.length() - radius);
         };
-        ErrorStats p = MeasureError(mesh, sphereError, 20);
+        ErrorStats p = MeasureError(mesh, sphereError, options.samples);
         PrintSweepRow(res, mesh.triangles.size(), p.maxFlat, p.maxNagata, prevF, prevN);
-        if (rows) rows->push_back({"sphere", res, mesh.triangles.size(), p.maxFlat, p.maxNagata});
+        if (rows)
+        {
+            SweepRow row{"sphere", res, mesh.triangles.size(), p.maxFlat, p.maxNagata};
+            if (options.refine) { row.refined = true; RefineMax(mesh, sphereError, options.samples, row.refFlat, row.refNagata); }
+            rows->push_back(row);
+        }
         prevF = p.maxFlat;
         prevN = p.maxNagata;
     }
@@ -359,12 +442,19 @@ void Evaluator::RunSimplificationExperiment(std::vector<SweepRow>* rows)
             double d = std::sqrt(q*q + p.z*p.z);
             return std::abs(d - Rt);
         };
-        MakeTorusMesh(Rc, Rt, res, res, mesh);
-        ErrorStats p = MeasureError(mesh, torusError, 20);
+        MakeTorusMesh(Rc, Rt, res, res, mesh, options.jitter, options.seed);
+        if (options.jitter > 0.0 && !ValidateJittered("torus", res, mesh, 0, options)) return false;
+        ErrorStats p = MeasureError(mesh, torusError, options.samples);
         PrintSweepRow(res, mesh.triangles.size(), p.maxFlat, p.maxNagata, prevF, prevN);
-        if (rows) rows->push_back({"torus", res, mesh.triangles.size(), p.maxFlat, p.maxNagata});
+        if (rows)
+        {
+            SweepRow row{"torus", res, mesh.triangles.size(), p.maxFlat, p.maxNagata};
+            if (options.refine) { row.refined = true; RefineMax(mesh, torusError, options.samples, row.refFlat, row.refNagata); }
+            rows->push_back(row);
+        }
         prevF = p.maxFlat;
         prevN = p.maxNagata;
     }
     PrintSweepFooter();
+    return true;
 }

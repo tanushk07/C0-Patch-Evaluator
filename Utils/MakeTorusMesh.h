@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "Evaluator.h"
 #include "Mesh.h"
+#include <random>
 
 class MakeTorusMesh
 {
@@ -8,8 +9,11 @@ public:
     static int id(int i, int j,int Nu,int Nv) {
         return ((i + Nu) % Nu) * Nv + ((j + Nv) % Nv);
     }
-    MakeTorusMesh(float CenterLineRadius, float TubeRadius, int majorSegments, int minorSegments, Mesh &TorusMesh)
+    // jitter > 0 perturbs each vertex's angles by up to jitter * spacing; jitter == 0 runs exactly the unperturbed code.
+    MakeTorusMesh(float CenterLineRadius, float TubeRadius, int majorSegments, int minorSegments, Mesh &TorusMesh, double jitter = 0.0, unsigned seed = 1)
     {
+        std::mt19937 gen(seed);
+        auto uniform = [&gen]() { return gen() / 4294967296.0; };
 		if (majorSegments < 3 || minorSegments < 3) return;
         
         const long long n = majorSegments * minorSegments;
@@ -24,6 +28,14 @@ public:
             for (int j = 0; j < minorSegments; ++j)
             {
                 float phi = 2.0f * pi * static_cast<float>(j) / minorSegments;
+                if (jitter > 0.0)
+                {
+                    double u1 = uniform(), u2 = uniform();
+                    theta = 2.0f * pi * static_cast<float>(i) / majorSegments + (2.0 * u1 - 1.0) * jitter * (2.0 * pi / majorSegments);
+                    ct = std::cos (theta);
+                    st = std::sin (theta);
+                    phi = 2.0f * pi * static_cast<float>(j) / minorSegments + (2.0 * u2 - 1.0) * jitter * (2.0 * pi / minorSegments);
+                }
                 float cp = std::cos (phi);
                 float sp = std::sin (phi);
                 float rho = CenterLineRadius + TubeRadius*cp;
