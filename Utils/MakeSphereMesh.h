@@ -12,7 +12,7 @@ public:
     
     // jitter > 0 perturbs each ring vertex's angles by up to jitter * spacing (poles stay fixed).
     // jitter == 0 runs exactly the unperturbed code.
-    MakeSphereMesh(float radius, int rings, int sectors,Mesh &sphereMesh, double jitter = 0.0, unsigned seed = 1)
+    MakeSphereMesh(double radius, int rings, int sectors,Mesh &sphereMesh, double jitter = 0.0, unsigned seed = 1)
     {
         std::mt19937 gen(seed);
         auto uniform = [&gen]() { return gen() / 4294967296.0; };
@@ -28,26 +28,29 @@ public:
         
         for (int r = 1; r <= rings-1; ++r)
         {
-            double theta = pi * static_cast<float>(r) / rings;
-            float st = std::sin(theta), ct = std::cos(theta);
+            double theta = pi * static_cast<double>(r) / rings;
+            double st = std::sin(theta), ct = std::cos(theta);
             for (int j = 0; j < sectors; ++j)
             {
-                float phi = 2.0f * pi * j / sectors;
+                double phi = 2.0 * pi * j / sectors;
                 if (jitter > 0.0)
                 {
                     double u1 = uniform(), u2 = uniform();
-                    double thetaJ = pi * static_cast<float>(r) / rings + (2.0 * u1 - 1.0) * jitter * (pi / rings);
+                    double thetaJ = pi * static_cast<double>(r) / rings + (2.0 * u1 - 1.0) * jitter * (pi / rings);
                     st = std::sin(thetaJ);
                     ct = std::cos(thetaJ);
-                    phi = 2.0f * pi * j / sectors + (2.0 * u2 - 1.0) * jitter * (2.0 * pi / sectors);
+                    phi = 2.0 * pi * j / sectors + (2.0 * u2 - 1.0) * jitter * (2.0 * pi / sectors);
                 }
-                float x = radius * st * std::cos(phi);
-                float y = radius * st * std::sin(phi);
-                float z = radius * ct;
+                double x = radius * st * std::cos(phi);
+                double y = radius * st * std::sin(phi);
+                double z = radius * ct;
 
                 Vector3 p = {x, y, z};
                 sphereMesh.vertices.push_back(p);
-                sphereMesh.normals.push_back(p.normalize());
+                // Same normal as before (p normalized), but in double: Vector3::normalize()
+                // rounds the length to float, so divide by the double length directly.
+                double len = p.length();
+                sphereMesh.normals.push_back(len > 0 ? Vector3(x / len, y / len, z / len) : Vector3(0, 0, 0));
             }
         }
         sphereMesh.vertices.push_back({0.0f, 0.0f, -radius});

@@ -157,8 +157,8 @@ int main(int argc, char** argv)
     // Torus maps, same idea with the torus metric
     const float Rc = 5.0f, Rt = 3.0f;
     ErrorMetric torusError = [Rc, Rt](Vector3 p) {
-        float q = std::sqrt(p.x*p.x + p.y*p.y) - Rc;   // distance from centerline ring (in xy-plane)
-        float d = std::sqrt(q*q + p.z*p.z);            // distance from the tube's center circle
+        double q = std::sqrt(p.x*p.x + p.y*p.y) - Rc;  // distance from centerline ring (in xy-plane)
+        double d = std::sqrt(q*q + p.z*p.z);           // distance from the tube's center circle
         return std::abs(d - Rt);                       // how far off the tube surface
     };
 
