@@ -15,12 +15,12 @@ public:
     {
         return Vector3(x - other.x, y - other.y, z - other.z);
     }
-    inline Vector3 operator*(float other) const
+    inline Vector3 operator*(double other) const
     {
         return Vector3(x*other , y*other , z*other);
     }
-    
-    Vector3 operator/(float other) const
+
+    Vector3 operator/(double other) const
     {
         return Vector3(x/other , y/other , z/other);
     }
@@ -46,10 +46,10 @@ public:
     
     Vector3 normalize() const
     {
-        float len = length();
+        double len = length();
         if (len > 0)
             return Vector3(x / len, y / len, z / len);
         return Vector3(0, 0, 0);
     }
-    friend inline Vector3 operator*(float s, Vector3 v) { return v * s; }
+    friend inline Vector3 operator*(double s, Vector3 v) { return v * s; }
 };
