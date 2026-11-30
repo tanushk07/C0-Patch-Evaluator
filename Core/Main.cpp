@@ -2,6 +2,7 @@
 #include "Tests.h"
 #include "MakeSphereMesh.h"
 #include "MakeTorusMesh.h"
+#include "MeshMode.h"
 #include "Vector3.h"
 #include <iostream>
 #include <fstream>
@@ -61,6 +62,14 @@ int main(int argc, char** argv)
         cerr << "Usage: " << argv[0] << " [--out <dir>] [--samples N>=1] [--jitter S>=0] [--seed K] [--refine]\n";
         return 2;
     };
+    MeshModeOptions mesh;
+    bool sweepOnlyFlag = false;   // --jitter, --seed or --refine (not allowed in mesh mode)
+    auto meshUsage = [&]() {
+        cerr << "Mesh mode: " << argv[0] << " --control C.obj --reference R.obj [--samples N] [--out <dir>] [--export-samples F]"
+             << " [--analytic sphere|torus] [--tess-plan] [--tessellate PREFIX] [--chord-rel R] [--threads K]\n"
+             << "           " << argv[0] << " --mesh-tests | --write-mesh sphere|torus RES FILE.obj\n";
+        return 2;
+    };
     for (int i = 1; i < argc; i++)
     {
         string a = argv[i];
@@ -77,21 +86,66 @@ int main(int argc, char** argv)
             }
             else if (a == "--jitter" && hasValue)
             {
+                sweepOnlyFlag = true;
                 string v = argv[++i];
                 sweep.jitter = stod(v, &used);
                 if (used != v.size() || !std::isfinite(sweep.jitter) || sweep.jitter < 0.0) return usage();
             }
             else if (a == "--seed" && hasValue)
             {
+                sweepOnlyFlag = true;
                 string v = argv[++i];
                 unsigned long k = stoul(v, &used);
                 if (used != v.size() || v[0] == '-' || k > numeric_limits<unsigned>::max()) return usage();
                 sweep.seed = static_cast<unsigned>(k);
             }
-            else if (a == "--refine") sweep.refine = true;
+            else if (a == "--refine") { sweep.refine = true; sweepOnlyFlag = true; }
+            // Mesh-distance mode (Phase B prep): any of these flags switches to RunMeshMode; see Core/MeshMode.h.
+            else if (a == "--control" && hasValue) { mesh.control = argv[++i]; mesh.active = true; }
+            else if (a == "--reference" && hasValue) { mesh.reference = argv[++i]; mesh.active = true; }
+            else if (a == "--export-samples" && hasValue) { mesh.exportSamples = argv[++i]; mesh.active = true; }
+            else if (a == "--analytic" && hasValue) { mesh.analytic = argv[++i]; mesh.active = true; }
+            else if (a == "--tessellate" && hasValue) { mesh.tessellate = argv[++i]; mesh.active = true; }
+            else if (a == "--tess-plan") { mesh.tessPlan = true; mesh.active = true; }
+            else if (a == "--mesh-tests") { mesh.testsOnly = true; mesh.active = true; }
+            else if (a == "--chord-rel" && hasValue)
+            {
+                string v = argv[++i];
+                mesh.chordRel = stod(v, &used);
+                if (used != v.size() || !(mesh.chordRel > 0.0)) return meshUsage();
+                mesh.active = true;
+            }
+            else if (a == "--threads" && hasValue)
+            {
+                string v = argv[++i];
+                unsigned long k = stoul(v, &used);
+                if (used != v.size() || v[0] == '-' || k > 4096) return meshUsage();
+                mesh.threads = static_cast<unsigned>(k);
+                mesh.active = true;
+            }
+            else if (a == "--write-mesh" && i + 3 < argc)
+            {
+                mesh.writeSurface = argv[++i];
+                string v = argv[++i];
+                mesh.writeRes = stoi(v, &used);
+                if (used != v.size() || mesh.writeRes < 3) return meshUsage();
+                mesh.writePath = argv[++i];
+                mesh.active = true;
+            }
             else return usage();
         }
         catch (const std::exception&) { return usage(); }
+    }
+    if (mesh.active)
+    {
+        mesh.outDir = outDir;
+        mesh.samples = sweep.samples;
+        bool writing = !mesh.writeSurface.empty();
+        if (sweepOnlyFlag) return meshUsage();
+        if (writing && mesh.writeSurface != "sphere" && mesh.writeSurface != "torus") return meshUsage();
+        if (!writing && !mesh.testsOnly && (mesh.control.empty() || mesh.reference.empty())) return meshUsage();
+        if (!mesh.analytic.empty() && mesh.analytic != "sphere" && mesh.analytic != "torus") return meshUsage();
+        return RunMeshMode(mesh);
     }
     if (!outDir.empty()) filesystem::create_directories(outDir);
     auto outPath = [&](const string& name) { return outDir.empty() ? name : (filesystem::path(outDir) / name).string(); };

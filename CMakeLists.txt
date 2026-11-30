@@ -6,6 +6,13 @@ set(C0EVAL_SOURCES
         Core/Main.cpp
         Core/Evaluator.cpp
         Core/Evaluator.h
+        Core/MeshDistance.cpp
+        Core/MeshDistance.h
+        Core/MeshMode.cpp
+        Core/MeshMode.h
+        Tests/MeshTests.h
+        Utils/BVH.h
+        Utils/MeshIO.h
         Tests/Tests.h
         Utils/Vector3.h
         Utils/MakeSphereMesh.h
@@ -37,6 +44,9 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES
 )
 
 target_compile_features(C0Eval PRIVATE cxx_std_17)
+
+find_package(Threads REQUIRED)
+target_link_libraries(C0Eval PRIVATE Threads::Threads)
 
 target_include_directories(C0Eval PRIVATE
         Core
